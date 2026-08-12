@@ -1,41 +1,38 @@
-ARG PHP_VERSION="php:8.1-fpm-alpine"
+ARG PHP_VERSION="php:8.3-fpm-alpine"
 FROM ${PHP_VERSION}
-MAINTAINER carlo 28447402@qq.com
+LABEL maintainer="carlo 28447402@qq.com"
+
 ARG TZ="Asia/Shanghai"
-ARG PHP_EXTENSIONS="pdo_mysql,mysqli,mbstring,gd,curl,opcache,mongodb,pcntl,redis,mcrypt,bz2,zip,bcmath,swoole"
+# 空格分隔，交给 install-php-extensions
+ARG PHP_EXTENSIONS="pdo_mysql mysqli gd opcache mongodb pcntl redis mcrypt bz2 zip bcmath swoole"
 ARG CONTAINER_PACKAGE_URL="mirrors.aliyun.com"
 
-
-RUN if [ $CONTAINER_PACKAGE_URL ] ; then sed -i "s/dl-cdn.alpinelinux.org/${CONTAINER_PACKAGE_URL}/g" /etc/apk/repositories ; fi
-RUN apk add  --no-cache openssh-client
-
-COPY extensions /tmp/extensions
-WORKDIR /tmp/extensions
-RUN chmod +x install.sh \
-    && sh install.sh \
-    && rm -rf /tmp/extensions
-
-ADD extensions/install-php-extensions  /usr/local/bin/
-
-RUN chmod uga+x /usr/local/bin/install-php-extensions
-
-RUN apk --no-cache add tzdata \
-    && cp "/usr/share/zoneinfo/$TZ" /etc/localtime \
-    && echo "$TZ" > /etc/timezone
-
+RUN if [ -n "$CONTAINER_PACKAGE_URL" ]; then \
+      sed -i "s/dl-cdn.alpinelinux.org/${CONTAINER_PACKAGE_URL}/g" /etc/apk/repositories; \
+    fi \
+ && apk add --no-cache \
+      openssh-client \
+      tzdata \
+      shadow \
+      curl \
+      gnu-libiconv \
+      libstdc++ \
+ && cp "/usr/share/zoneinfo/${TZ}" /etc/localtime \
+ && echo "${TZ}" > /etc/timezone \
+ && usermod -u 1000 www-data \
+ && groupmod -g 1000 www-data
 
 # Fix: https://github.com/docker-library/php/issues/240
-RUN apk add gnu-libiconv libstdc++ --no-cache --repository http://${CONTAINER_PACKAGE_URL}/alpine/edge/community/ --allow-untrusted
-ENV LD_PRELOAD /usr/lib/preloadable_libiconv.so php
+ENV LD_PRELOAD=/usr/lib/preloadable_libiconv.so
 
+# 使用仓库内维护的扩展安装器（避免构建时拉 GitHub 超时；旧 *.tgz 无法在 PHP 8.3 编译）
+COPY extensions/install-php-extensions /usr/local/bin/
+RUN chmod uga+x /usr/local/bin/install-php-extensions \
+ && install-php-extensions ${PHP_EXTENSIONS}
 
-# Install composer and change it's cache home
-RUN curl -o /usr/bin/composer https://mirrors.aliyun.com/composer/composer.phar \
-    && chmod +x /usr/bin/composer
+# Composer
+RUN curl -fsSL -o /usr/bin/composer https://mirrors.aliyun.com/composer/composer.phar \
+ && chmod +x /usr/bin/composer
 ENV COMPOSER_HOME=/tmp/composer
-
-# php image's www-data user uid & gid are 82, change them to 1000 (primary user)
-RUN apk --no-cache add shadow && usermod -u 1000 www-data && groupmod -g 1000 www-data
-
 
 WORKDIR /www
